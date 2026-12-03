@@ -44,6 +44,35 @@ except ImportError:
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+DEFAULT_OAUTH_STATE_TTL_SECONDS = 600
+
+
+def oauth_state_ttl_seconds() -> int:
+    """How long a started sign-in stays valid (seconds).
+
+    Default 600. Set WORKSPACE_MCP_OAUTH_STATE_TTL_SECONDS higher where the person
+    finishing the sign-in relays the callback URL by hand (e.g. copies it from a
+    remote browser into chat), which can take longer than ten minutes.
+    """
+    raw = os.getenv("WORKSPACE_MCP_OAUTH_STATE_TTL_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_OAUTH_STATE_TTL_SECONDS
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning(
+            "Ignoring WORKSPACE_MCP_OAUTH_STATE_TTL_SECONDS=%r (not an integer); using %s",
+            raw, DEFAULT_OAUTH_STATE_TTL_SECONDS,
+        )
+        return DEFAULT_OAUTH_STATE_TTL_SECONDS
+    if value <= 0:
+        logger.warning(
+            "Ignoring WORKSPACE_MCP_OAUTH_STATE_TTL_SECONDS=%r (must be positive); using %s",
+            raw, DEFAULT_OAUTH_STATE_TTL_SECONDS,
+        )
+        return DEFAULT_OAUTH_STATE_TTL_SECONDS
+    return value
+
 
 def _session_id_log_fingerprint(session_id: Optional[str]) -> str:
     """Return a stable, non-reversible session identifier for logs."""
@@ -576,6 +605,7 @@ async def start_auth_flow(
             ),
             enforce_user_email_match=enforce_user_email_match,
             principal_source=principal_source,
+            expires_in_seconds=oauth_state_ttl_seconds(),
         )
 
         logger.info(
