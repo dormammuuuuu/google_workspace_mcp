@@ -23,6 +23,7 @@ from urllib.request import url2pathname
 import httpx
 from googleapiclient.http import MediaIoBaseUpload
 
+from core.attachment_storage import resolve_local_attachment
 from core.http_utils import (
     redact_url as _redact_url,
     ssrf_safe_stream as _ssrf_safe_stream,
@@ -664,7 +665,17 @@ def _use_resumable_upload(size: int) -> bool:
 async def _stream_url_with_validation(
     url: str, write_chunk: Optional[Callable[[bytes], Awaitable[None]]] = None
 ) -> Tuple[int, Optional[str]]:
-    """Stream a remote file with shared status and size validation."""
+    """Stream a remote file with shared status and size validation.
+
+    This server's own /attachments/{id} links are read from attachment storage:
+    the SSRF guard refuses localhost, so fetching them over HTTP always failed.
+    (Backport of upstream 8fff2114; live on Neptune as a hand patch since 2026-11-20.)
+    """
+    local = resolve_local_attachment(url)
+    if local is not None:
+        file_path, metadata = local
+        return await _stream_file(file_path, write_chunk), metadata.get("mime_type")
+
     total_bytes = 0
     redacted_url = _redact_url(url)
 
@@ -692,6 +703,24 @@ async def _stream_url_with_validation(
                 await write_chunk(chunk)
 
     return total_bytes, content_type
+
+
+async def _stream_file(
+    path: Path, write_chunk: Optional[Callable[[bytes], Awaitable[None]]]
+) -> int:
+    """Stream a local file in download-sized chunks and return its size."""
+    total_bytes = 0
+    with path.open("rb") as source:
+        while chunk := await asyncio.to_thread(source.read, DOWNLOAD_CHUNK_SIZE_BYTES):
+            total_bytes += len(chunk)
+            if total_bytes > MAX_DOWNLOAD_BYTES:
+                raise ValueError(
+                    f"Local attachment exceeded {MAX_DOWNLOAD_BYTES} byte limit "
+                    f"({total_bytes} bytes)"
+                )
+            if write_chunk is not None:
+                await write_chunk(chunk)
+    return total_bytes
 
 
 async def _download_url_to_bytes(url: str) -> Tuple[BinaryIO, Optional[str]]:
