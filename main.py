@@ -435,6 +435,12 @@ def main():
 
     configure_telemetry()
 
+    # Retry Google API calls rejected for per-minute / concurrency rate limits
+    # (429, 403 rateLimitExceeded). GOPM_GAPI_RL_DISABLE=1 turns it off.
+    from core.google_ratelimit import install as install_google_ratelimit
+
+    install_google_ratelimit()
+
     # Parse command line arguments
     parser = argparse.ArgumentParser(description="Google Workspace MCP Server")
     parser.add_argument(
